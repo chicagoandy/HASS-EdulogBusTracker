@@ -36,5 +36,39 @@
       "already_configured": "Account is already configured",
       "reauth_successful": "Re-authentication was successful"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Geofences",
+        "description": "Default radii for every student. Each student's device has sliders that override these for that student, and a fence center setting per trip that chooses its pickup or drop-off stop.",
+        "data": {
+          "polling_fence_radius": "Default fast polling radius",
+          "display_fence_radius": "Default map display radius"
+        },
+        "data_description": {
+          "polling_fence_radius": "During a trip, the bus location is refreshed every 5 seconds inside this distance of the stop and every 30 seconds outside it. Used for students whose own slider has not been changed.",
+          "display_fence_radius": "The bus is shown on the map only inside this distance of the stop. Outside it, the tracker reports Away. Used for students whose own slider has not been changed."
+        }
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "fence_center": {
+        "state": {
+          "pickup": "Pickup",
+          "dropoff": "Drop-off"
+        }
+      }
+    },
+    "number": {
+      "polling_fence_radius": {
+        "name": "Fast polling radius"
+      },
+      "display_fence_radius": {
+        "name": "Map display radius"
+      }
+    }
   }
 }
