@@ -26,12 +26,15 @@ from .const import (
     CONF_DISPLAY_FENCE_RADIUS,
     CONF_FENCE_CENTERS,
     CONF_POLLING_FENCE_RADIUS,
+    CONF_STUDENT_FENCE_RADII,
     DEFAULT_DISPLAY_FENCE_RADIUS,
     DEFAULT_FENCE_CENTER,
     DEFAULT_POLLING_FENCE_RADIUS,
     DOMAIN,
     FENCE_CENTER_DROPOFF,
     FENCE_CENTER_OPTIONS,
+    FENCE_RADIUS_MAX,
+    FENCE_RADIUS_MIN,
     FROM_SCHOOL_TRIP_TYPES,
     LOCATION_POLL_BACKOFF_INITIAL,
     LOCATION_POLL_BACKOFF_MAX,
@@ -102,11 +105,37 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self.config_entry, options=options
         )
 
-    def _fence_radius_meters(self, option: str, default_miles: float) -> float:
-        """Return a configured fence radius, entered in miles, in metres."""
-        return (
-            float(self.config_entry.options.get(option, default_miles))
-            * METERS_PER_MILE
+    def fence_radius(self, student_id: str, option: str) -> float:
+        """Return a student's fence radius in miles.
+
+        option is CONF_POLLING_FENCE_RADIUS or CONF_DISPLAY_FENCE_RADIUS. A
+        student whose slider was never moved uses the account-wide radius
+        from the options dialog.
+        """
+        options = self.config_entry.options
+        default = (
+            DEFAULT_POLLING_FENCE_RADIUS
+            if option == CONF_POLLING_FENCE_RADIUS
+            else DEFAULT_DISPLAY_FENCE_RADIUS
+        )
+        student_radii = (options.get(CONF_STUDENT_FENCE_RADII) or {}).get(
+            student_id
+        ) or {}
+        for value in (student_radii.get(option), options.get(option)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return min(max(float(value), FENCE_RADIUS_MIN), FENCE_RADIUS_MAX)
+        return default
+
+    def async_set_fence_radius(
+        self, student_id: str, option: str, miles: float
+    ) -> None:
+        """Store a student's fence radius; the next update applies it."""
+        options = dict(self.config_entry.options)
+        all_radii = dict(options.get(CONF_STUDENT_FENCE_RADII) or {})
+        all_radii[student_id] = {**(all_radii.get(student_id) or {}), option: miles}
+        options[CONF_STUDENT_FENCE_RADII] = all_radii
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, options=options
         )
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
@@ -487,38 +516,55 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     )
                     return None, err
 
-        polling_radius = self._fence_radius_meters(
-            CONF_POLLING_FENCE_RADIUS, DEFAULT_POLLING_FENCE_RADIUS
-        )
-        display_radius = self._fence_radius_meters(
-            CONF_DISPLAY_FENCE_RADIUS, DEFAULT_DISPLAY_FENCE_RADIUS
-        )
+        # Each student has their own radii, so siblings on the same bus can
+        # use different fences; the bus is fast-polled if it is inside any of
+        # its riders' polling fences.
+        polling_radius = {
+            student_id: self.fence_radius(student_id, CONF_POLLING_FENCE_RADIUS)
+            * METERS_PER_MILE
+            for student_id in approved_students
+        }
+        display_radius = {
+            student_id: self.fence_radius(student_id, CONF_DISPLAY_FENCE_RADIUS)
+            * METERS_PER_MILE
+            for student_id in approved_students
+        }
 
         def active_fence_centers(
-            vehicle: tuple[str, str],
+            tracker_id: str,
         ) -> list[tuple[float, float]] | None:
-            """Return the fence centres of the vehicle's active trips.
+            """Return the fence centres of the tracker's active trips.
 
             None means an active trip has no stop coordinates, so no polling
             fence applies and the vehicle is polled at the fast rate.
             """
             centers: list[tuple[float, float]] = []
-            for tracker_id in requests_by_vehicle[vehicle]:
-                for fence_trip in trackers[tracker_id]["fence_trips"]:
-                    if not fence_trip["active"]:
-                        continue
-                    if fence_trip["center"] is None:
-                        return None
-                    centers.append(fence_trip["center"])
+            for fence_trip in trackers[tracker_id]["fence_trips"]:
+                if not fence_trip["active"]:
+                    continue
+                if fence_trip["center"] is None:
+                    return None
+                centers.append(fence_trip["center"])
             return centers
 
+        def within_polling_fence(tracker_id: str) -> bool | None:
+            """Return whether the bus is inside this student's polling fence."""
+            centers = active_fence_centers(tracker_id)
+            if centers is None:
+                return None
+            tracker = trackers[tracker_id]
+            vehicle = (tracker["vehicle_id"], tracker["tenant_id"])
+            return _within_fence(
+                self._vehicle_locations.get(vehicle),
+                centers,
+                polling_radius[tracker["student_id"]],
+            )
+
         def polling_interval(vehicle: tuple[str, str]) -> timedelta:
-            """Poll fast inside the polling fence and slowly outside it."""
-            centers = active_fence_centers(vehicle)
-            if centers is None or _within_fence(
-                self._vehicle_locations.get(vehicle), centers, polling_radius
-            ):
-                return SCAN_INTERVAL
+            """Poll fast inside any rider's polling fence, slowly outside."""
+            for tracker_id in requests_by_vehicle[vehicle]:
+                if within_polling_fence(tracker_id) is not False:
+                    return SCAN_INTERVAL
             return OUTSIDE_POLLING_FENCE_INTERVAL
 
         vehicle_intervals = {
@@ -600,14 +646,6 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for vehicle, tracker_ids in requests_by_vehicle.items():
             location = self._vehicle_locations.get(vehicle)
             interval = vehicle_intervals.get(vehicle)
-            centers = (
-                active_fence_centers(vehicle) if interval is not None else None
-            )
-            within_polling_fence = (
-                None
-                if centers is None
-                else _within_fence(location, centers, polling_radius)
-            )
             last_refresh = self._last_vehicle_refresh.get(vehicle)
             retry_after = self._vehicle_retry_after.get(vehicle)
             if retry_after is not None:
@@ -622,7 +660,11 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 tracker["polling_interval"] = (
                     interval.total_seconds() if interval is not None else None
                 )
-                tracker["within_polling_fence"] = within_polling_fence
+                tracker["within_polling_fence"] = (
+                    within_polling_fence(tracker_id)
+                    if interval is not None
+                    else None
+                )
                 # The display fence uses all of the tracker's trips, active or
                 # not. If any trip has no stop coordinates, it does not apply.
                 display_centers = [
@@ -631,7 +673,11 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 tracker["within_display_fence"] = (
                     None
                     if None in display_centers
-                    else _within_fence(location, display_centers, display_radius)
+                    else _within_fence(
+                        location,
+                        display_centers,
+                        display_radius[tracker["student_id"]],
+                    )
                 )
                 tracker["telemetry_health"] = (
                     self._vehicle_telemetry_health.get(vehicle, "unknown")

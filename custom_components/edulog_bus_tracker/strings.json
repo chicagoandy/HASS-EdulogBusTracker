@@ -41,14 +41,14 @@
     "step": {
       "init": {
         "title": "Geofences",
-        "description": "Each trip's geofences are centred on its pickup or drop-off stop; choose which with the trip's fence center setting on the student's device.",
+        "description": "Default radii for every student. Each student's device has sliders that override these for that student, and a fence center setting per trip that chooses its pickup or drop-off stop.",
         "data": {
-          "polling_fence_radius": "Fast polling radius",
-          "display_fence_radius": "Map display radius"
+          "polling_fence_radius": "Default fast polling radius",
+          "display_fence_radius": "Default map display radius"
         },
         "data_description": {
-          "polling_fence_radius": "During a trip, the bus location is refreshed every 5 seconds inside this distance of the stop and every 30 seconds outside it.",
-          "display_fence_radius": "The bus is shown on the map only inside this distance of the stop. Outside it, the tracker reports Away."
+          "polling_fence_radius": "During a trip, the bus location is refreshed every 5 seconds inside this distance of the stop and every 30 seconds outside it. Used for students whose own slider has not been changed.",
+          "display_fence_radius": "The bus is shown on the map only inside this distance of the stop. Outside it, the tracker reports Away. Used for students whose own slider has not been changed."
         }
       }
     }
@@ -60,6 +60,14 @@
           "pickup": "Pickup",
           "dropoff": "Drop-off"
         }
+      }
+    },
+    "number": {
+      "polling_fence_radius": {
+        "name": "Fast polling radius"
+      },
+      "display_fence_radius": {
+        "name": "Map display radius"
       }
     }
   }

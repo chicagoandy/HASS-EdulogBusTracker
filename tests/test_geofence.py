@@ -19,6 +19,7 @@ from custom_components.edulog_bus_tracker.const import (
     CONF_DISPLAY_FENCE_RADIUS,
     CONF_FENCE_CENTERS,
     CONF_POLLING_FENCE_RADIUS,
+    CONF_STUDENT_FENCE_RADII,
     DOMAIN,
 )
 
@@ -269,3 +270,163 @@ async def test_changing_fence_center_moves_fences(
     assert hass.states.get(select).state == "dropoff"
     assert config_entry.options[CONF_FENCE_CENTERS] == {TRIP_KEY: "dropoff"}
     assert hass.states.get(TRACKER).state == STATE_NOT_HOME
+
+
+def radius_slider(
+    hass: HomeAssistant, entry: MockConfigEntry, student_id: str, option: str
+) -> str:
+    return entity_id(
+        hass, Platform.NUMBER, f"{entry.entry_id}_{student_id}_{option}"
+    )
+
+
+async def set_slider(hass: HomeAssistant, slider: str, miles: float) -> None:
+    await hass.services.async_call(
+        Platform.NUMBER,
+        "set_value",
+        {"entity_id": slider, "value": miles},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def test_sliders_default_to_options(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Each student gets two sliders showing the account-wide radii."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=4,
+        unique_id=config_entry.unique_id,
+        data=dict(config_entry.data),
+        options={CONF_POLLING_FENCE_RADIUS: 0.5},
+    )
+    await setup(hass, freezer, aioclient_mock, config_entry, BETWEEN_FENCES)
+
+    polling = hass.states.get(
+        radius_slider(hass, config_entry, "s1", CONF_POLLING_FENCE_RADIUS)
+    )
+    display = hass.states.get(
+        radius_slider(hass, config_entry, "s1", CONF_DISPLAY_FENCE_RADIUS)
+    )
+    assert float(polling.state) == 0.5
+    assert float(display.state) == 3.0
+    assert polling.attributes["mode"] == "slider"
+    assert polling.attributes["unit_of_measurement"] == "mi"
+    assert (polling.attributes["min"], polling.attributes["max"]) == (0.25, 10.0)
+    assert polling.attributes["step"] == 0.25
+
+
+async def test_polling_slider_widens_fast_polling(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Moving the slider past the bus switches it to the fast rate."""
+    await setup(hass, freezer, aioclient_mock, config_entry, BETWEEN_FENCES)
+    assert float(polling_interval(hass, config_entry)) == 30
+
+    await set_slider(
+        hass,
+        radius_slider(hass, config_entry, "s1", CONF_POLLING_FENCE_RADIUS),
+        2.5,
+    )
+
+    assert hass.states.get(TRACKER).attributes["within_polling_fence"] is True
+    assert float(polling_interval(hass, config_entry)) == 5
+    assert config_entry.options[CONF_STUDENT_FENCE_RADII] == {
+        "s1": {CONF_POLLING_FENCE_RADIUS: 2.5}
+    }
+
+
+async def test_display_slider_hides_bus(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Shrinking the display radius below the bus's distance hides it."""
+    await setup(hass, freezer, aioclient_mock, config_entry, BETWEEN_FENCES)
+    assert hass.states.get(TRACKER).attributes["within_display_fence"] is True
+
+    await set_slider(
+        hass,
+        radius_slider(hass, config_entry, "s1", CONF_DISPLAY_FENCE_RADIUS),
+        1.0,
+    )
+
+    assert hass.states.get(TRACKER).state == STATE_NOT_HOME
+
+
+async def test_options_default_keeps_student_sliders(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Changing the default in the options dialog leaves moved sliders alone."""
+    await setup(hass, freezer, aioclient_mock, config_entry, BETWEEN_FENCES)
+    slider = radius_slider(hass, config_entry, "s1", CONF_POLLING_FENCE_RADIUS)
+    await set_slider(hass, slider, 2.5)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_POLLING_FENCE_RADIUS: 0.25, CONF_DISPLAY_FENCE_RADIUS: 3.0},
+    )
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert float(hass.states.get(slider).state) == 2.5
+    assert float(polling_interval(hass, config_entry)) == 5
+
+
+async def test_siblings_on_one_bus_use_their_own_fences(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Two students share a bus; only the one with the wide fence sees it."""
+    freezer.move_to("2026-11-10 12:00:00-05:00")
+    lookups = []
+    for student_id in ("s1", "s2"):
+        lookup = trip_lookup("ToSchool")
+        lookup["student"] = {"studentId": student_id}
+        lookup["trips"][0]["tripId"] = f"{student_id}-trip"
+        lookups.append(lookup)
+    aioclient_mock.get(
+        STUDENTS_URL, json=[student("s1", "tenant-a"), student("s2", "tenant-a")]
+    )
+    aioclient_mock.post(TRIPS_URL, json=lookups)
+    aioclient_mock.get(VEHICLE_URL, json=vehicle_event(BETWEEN_FENCES))
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await set_slider(
+        hass,
+        radius_slider(hass, config_entry, "s2", CONF_DISPLAY_FENCE_RADIUS),
+        1.0,
+    )
+    await set_slider(
+        hass,
+        radius_slider(hass, config_entry, "s1", CONF_POLLING_FENCE_RADIUS),
+        2.5,
+    )
+    # Slider changes in quick succession share one debounced refresh.
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    first = hass.states.get(TRACKER)
+    second = hass.states.get("device_tracker.edulog_user_1_s2_vehicle_1")
+    assert first.attributes["within_display_fence"] is True
+    assert first.attributes["within_polling_fence"] is True
+    assert second.state == STATE_NOT_HOME
+    assert second.attributes["within_polling_fence"] is False
+    # The shared bus is fast-polled because it is inside s1's polling fence.
+    assert float(polling_interval(hass, config_entry)) == 5

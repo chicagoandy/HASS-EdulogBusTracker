@@ -21,6 +21,11 @@ TRIP_SCHEDULE_REFRESH_INTERVAL = timedelta(hours=1)
 CONF_POLLING_FENCE_RADIUS = "polling_fence_radius"
 CONF_DISPLAY_FENCE_RADIUS = "display_fence_radius"
 CONF_FENCE_CENTERS = "fence_centers"
+# Per-student radii set with the sliders on each student's device, as
+# {student_id: {CONF_POLLING_FENCE_RADIUS: miles, CONF_DISPLAY_FENCE_RADIUS:
+# miles}}. A student without a value uses the account-wide radius from the
+# options dialog.
+CONF_STUDENT_FENCE_RADII = "student_fence_radii"
 DEFAULT_POLLING_FENCE_RADIUS = 1.0
 DEFAULT_DISPLAY_FENCE_RADIUS = 3.0
 FENCE_RADIUS_MIN = 0.25

@@ -15,6 +15,7 @@ from .coordinator import EdulogCoordinator
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.DEVICE_TRACKER,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
 ]

@@ -56,7 +56,8 @@ first stop through the trip's drop-off time: every 5 seconds while the bus is
 inside the trip's polling geofence, and every 30 seconds outside it (see
 [Geofences](#geofences)). If trips share a vehicle, it is polled once per
 vehicle while any associated trip is in its polling window, at the fast rate
-if it is inside the polling geofence of any of those trips. Vehicle-location API errors trigger per-vehicle exponential
+if it is inside the polling geofence of any of those trips (for a bus shared
+by siblings, each student's own fence counts). Vehicle-location API errors trigger per-vehicle exponential
 backoff, starting at 10 seconds and capped at 5 minutes; a successful request
 resets the backoff. While a vehicle's requests fail, its tracker keeps the last
 known position and its telemetry health sensor reports `stale`. If the student
@@ -107,8 +108,17 @@ stop coordinates in the trip schedule:
   vehicle is no longer assigned. A tracker shared by several trips is shown
   when the bus is inside the display radius of any of them.
 
-Set both radii with the sliders under **Settings > Devices & services > Edulog
-Bus Tracker > Configure**. Changes apply on the next update, without a reload.
+Each student's device has a **Fast polling radius** and a **Map display
+radius** slider (configuration entities, 0.25 to 10 miles in quarter-mile
+steps) that set both radii for all of that student's trips. You can add them to
+a dashboard like any other entity. Siblings who ride the same bus can use
+different radii: each student's tracker uses that student's fences, and the
+bus is polled at the fast rate while it is inside any rider's polling fence.
+
+The sliders under **Settings > Devices & services > Edulog Bus Tracker >
+Configure** set the default radii, used by every student whose own slider has
+not been moved. Changing a default leaves students with their own value alone.
+Changes from either place apply right away, without a reload.
 
 Each trip has a **<trip> fence center** configuration select on the student's
 device, choosing **Pickup** or **Drop-off** as the centre of both fences. Until
