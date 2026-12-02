@@ -1,5 +1,7 @@
 # Edulog Bus Tracker
 
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
+
 Track your children's school buses in Home Assistant using your Edulog Parent
 Portal account.
 
@@ -10,10 +12,18 @@ they're assigned to, plus settings and diagnostic sensors.
 
 **HACS (recommended)**
 
-1. In HACS, open **Integrations > ⋮ > Custom repositories**.
-2. Add `https://github.com/chicagoandy/HASS-EdulogBusTracker` as an
-   **Integration**.
-3. Install **Edulog Bus Tracker** and restart Home Assistant.
+Edulog Bus Tracker is in the HACS default store, so no custom repository is
+needed.
+
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=chicagoandy&repository=HASS-EdulogBusTracker&category=integration)
+
+1. In HACS, search for **Edulog Bus Tracker**, or use the button above.
+2. Select **Download**.
+3. Restart Home Assistant.
+
+If you added this repository to HACS as a custom repository before, you can
+remove it from **Custom repositories**. Your installation and settings stay as
+they are.
 
 **Manual:** copy `custom_components/edulog_bus_tracker` into your Home
 Assistant `custom_components` folder and restart.
