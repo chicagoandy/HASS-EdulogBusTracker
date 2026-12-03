@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
-from homeassistant.const import STATE_NOT_HOME, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -158,9 +158,14 @@ class EdulogVehicleTracker(CoordinatorEntity[EdulogCoordinator], TrackerEntity):
         return self._location.get("longitude") if self._location else None
 
     @property
-    def location_name(self) -> str | None:
-        """Report "not_home" (Away) while the bus is outside its display fence."""
-        return STATE_NOT_HOME if self._hidden else None
+    def in_zones(self) -> list[str] | None:
+        """Report Away while the bus is outside its display fence.
+
+        An empty zone list sets the state to not_home (Away) without exposing
+        coordinates. None lets Home Assistant work out the zones from the
+        reported position.
+        """
+        return [] if self._hidden else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

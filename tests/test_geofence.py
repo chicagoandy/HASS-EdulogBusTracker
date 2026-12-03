@@ -10,6 +10,7 @@ from homeassistant.const import STATE_NOT_HOME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
@@ -151,15 +152,44 @@ async def test_outside_display_fence_is_hidden(
     freezer: FrozenDateTimeFactory,
     aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Beyond the display fence the tracker is Away and has no coordinates."""
     await setup(hass, freezer, aioclient_mock, config_entry, OUTSIDE_DISPLAY_FENCE)
 
     state = hass.states.get(TRACKER)
     assert state.state == STATE_NOT_HOME
+    assert state.attributes["in_zones"] == []
     assert "latitude" not in state.attributes
     assert "longitude" not in state.attributes
     assert state.attributes["within_display_fence"] is False
+    assert "deprecated location_name" not in caplog.text
+
+
+async def test_visible_bus_reports_its_zone(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A shown bus gets its state and in_zones from its position."""
+    assert await async_setup_component(
+        hass,
+        "zone",
+        {
+            "zone": {
+                "name": "School",
+                "latitude": INSIDE_POLLING_FENCE[0],
+                "longitude": INSIDE_POLLING_FENCE[1],
+                "radius": 200,
+            }
+        },
+    )
+    await setup(hass, freezer, aioclient_mock, config_entry, INSIDE_POLLING_FENCE)
+
+    state = hass.states.get(TRACKER)
+    assert state.state == "School"
+    assert state.attributes["in_zones"] == ["zone.school"]
 
 
 async def test_stale_fix_is_hidden(
