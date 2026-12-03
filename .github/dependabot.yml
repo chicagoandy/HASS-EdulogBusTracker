@@ -1,0 +1,19 @@
+# Keeps the GitHub Actions used by the workflows up to date.
+#
+# Python test dependencies (requirements_test.txt) are left out on purpose:
+# they are unpinned, apart from aiohttp<3.14, which is capped until
+# aioresponses supports 3.14 and which Dependabot would otherwise raise.
+# Actions referenced by branch (hacs/action@main, hassfest@master) are not
+# versioned, so Dependabot leaves them alone.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
