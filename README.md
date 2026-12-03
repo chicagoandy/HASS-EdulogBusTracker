@@ -10,6 +10,8 @@ they're assigned to, plus settings and diagnostic sensors.
 
 ## Installation
 
+Requires Home Assistant 2026.6 or later.
+
 **HACS (recommended)**
 
 Edulog Bus Tracker is in the HACS default store, so no custom repository is
