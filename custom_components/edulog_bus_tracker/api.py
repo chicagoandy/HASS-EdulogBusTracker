@@ -55,6 +55,7 @@ class EdulogApi:
         self._token_update_callback = token_update_callback
         self._access_token_expires_at = _jwt_expiration(access_token)
         self._refresh_lock = asyncio.Lock()
+        self._logged_field_names: dict[str, frozenset[str]] = {}
 
     @property
     def access_token(self) -> str | None:
@@ -152,6 +153,23 @@ class EdulogApi:
                 await response.read()
                 raise EdulogHttpError(response.status)
             return await _read_json(response)
+
+    def _log_field_names(self, response: str, data: Any) -> None:
+        """Log the field names of a response at debug level, never its values.
+
+        This shows which fields the API offers, such as a live trip status,
+        without exposing student data. Each response type is logged again
+        only when its set of field names changes.
+        """
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        names = frozenset(_field_paths(data))
+        if self._logged_field_names.get(response) == names:
+            return
+        self._logged_field_names[response] = names
+        _LOGGER.debug(
+            "Edulog %s response fields: %s", response, ", ".join(sorted(names))
+        )
 
     def _is_access_token_expiring(self) -> bool:
         """Return whether the access token expires within the refresh margin."""
@@ -262,6 +280,7 @@ class EdulogApi:
                 raise EdulogApiError(
                     "The student trips response had an unexpected format."
                 )
+            self._log_field_names("student trips", data)
             trips.extend(record for record in records if isinstance(record, dict))
         return trips
 
@@ -280,6 +299,7 @@ class EdulogApi:
             },
             headers=headers,
         )
+        self._log_field_names("vehicle live event", data)
         records = _extract_records(data, ("result", "content", "data", "events"))
         if records is None:
             records = [data] if isinstance(data, dict) else []
@@ -315,6 +335,22 @@ async def _read_json(response: aiohttp.ClientResponse) -> Any:
         return await response.json(content_type=None)
     except ValueError as err:
         raise EdulogApiError("The Edulog API returned invalid JSON.") from err
+
+
+def _field_paths(value: Any, prefix: str = "", depth: int = 0) -> set[str]:
+    """Return the dotted field names in a JSON value; [] marks list items."""
+    if depth > 6:
+        return set()
+    paths: set[str] = set()
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            paths.add(path)
+            paths |= _field_paths(item, path, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            paths |= _field_paths(item, f"{prefix}[]", depth + 1)
+    return paths
 
 
 def _extract_records(

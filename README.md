@@ -60,7 +60,8 @@ keeps its history.
 ## How tracking works
 
 - **When:** a bus is tracked from 30 minutes before its route starts until the
-  scheduled drop-off.
+  scheduled drop-off. A late bus stays tracked for up to 30 more minutes, until
+  it reaches the drop-off stop.
 - **How often:** every 5 seconds inside the fast polling radius, every 30
   seconds outside it.
 - **On the map:** the bus is shown only inside the map display radius.

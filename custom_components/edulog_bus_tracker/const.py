@@ -10,6 +10,12 @@ LOCATION_POLL_LEAD_TIME = timedelta(minutes=30)
 # The route's first stop can start a trip's polling window before the
 # student's own pickup, but by no more than this.
 MAX_ROUTE_START_BEFORE_PICKUP = timedelta(hours=2)
+# Buses run late: keep polling a trip for up to this long after its
+# scheduled drop-off, until the bus reaches the drop-off stop.
+POST_DROPOFF_GRACE = timedelta(minutes=30)
+# A fresh fix this close to the drop-off stop, after the pickup time,
+# counts as the bus having reached it.
+ARRIVAL_RADIUS_METERS = 250
 LOCATION_POLL_BACKOFF_INITIAL = timedelta(seconds=10)
 LOCATION_POLL_BACKOFF_MAX = timedelta(minutes=5)
 API_ERROR_BACKOFF_INITIAL = timedelta(seconds=30)
