@@ -7,6 +7,9 @@ REAUTH_ISSUE_ID_PREFIX = "reauthenticate"
 API_BASE_URL = "https://platform.edulog.com"
 SCAN_INTERVAL = timedelta(seconds=5)
 LOCATION_POLL_LEAD_TIME = timedelta(minutes=30)
+# The route's first stop can start a trip's polling window before the
+# student's own pickup, but by no more than this.
+MAX_ROUTE_START_BEFORE_PICKUP = timedelta(hours=2)
 LOCATION_POLL_BACKOFF_INITIAL = timedelta(seconds=10)
 LOCATION_POLL_BACKOFF_MAX = timedelta(minutes=5)
 API_ERROR_BACKOFF_INITIAL = timedelta(seconds=30)
