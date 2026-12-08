@@ -39,6 +39,7 @@ from .const import (
     LOCATION_POLL_BACKOFF_INITIAL,
     LOCATION_POLL_BACKOFF_MAX,
     LOCATION_POLL_LEAD_TIME,
+    MAX_ROUTE_START_BEFORE_PICKUP,
     METERS_PER_MILE,
     OUTSIDE_POLLING_FENCE_INTERVAL,
     SCAN_INTERVAL,
@@ -821,49 +822,15 @@ def _first_route_stop_time(trip: Mapping[str, Any]) -> Any:
 def _trip_is_active(
     trip: Mapping[str, Any], now: datetime, timezone: tzinfo | None = None
 ) -> bool:
-    """Check the polling window from 30 minutes before route start to drop-off."""
+    """Check whether now is inside the trip's polling window."""
     timezone = timezone or now.tzinfo
     if timezone is None:
         return False
     now = now.astimezone(timezone)
-    pickup_value = _first_route_stop_time(trip) or _nested_field(
-        trip, ("pickup", "time")
-    )
-    dropoff_value = _nested_field(trip, ("dropoff", "time"))
-    pickup = _parse_schedule_value(pickup_value, timezone, now)
-    dropoff = _parse_schedule_value(dropoff_value, timezone, now)
-    if pickup is None or dropoff is None:
-        return False
-
-    if isinstance(pickup, datetime) and isinstance(dropoff, datetime):
-        return pickup - LOCATION_POLL_LEAD_TIME <= now < dropoff
-
-    if isinstance(pickup, datetime):
-        dropoff_datetime = _combine_schedule_time(pickup.date(), dropoff, timezone)
-        if dropoff_datetime <= pickup:
-            dropoff_datetime += timedelta(days=1)
-        return pickup - LOCATION_POLL_LEAD_TIME <= now < dropoff_datetime
-
-    if isinstance(dropoff, datetime):
-        pickup_datetime = _combine_schedule_time(dropoff.date(), pickup, timezone)
-        if pickup_datetime >= dropoff:
-            pickup_datetime -= timedelta(days=1)
-        return pickup_datetime - LOCATION_POLL_LEAD_TIME <= now < dropoff
-
+    # A window that began yesterday can still be open (an overnight trip).
     for day_offset in (-1, 0):
-        pickup_datetime = _combine_schedule_time(
-            now.date() + timedelta(days=day_offset), pickup, timezone
-        )
-        dropoff_datetime = _combine_schedule_time(
-            pickup_datetime.date(), dropoff, timezone
-        )
-        if dropoff_datetime <= pickup_datetime:
-            dropoff_datetime += timedelta(days=1)
-        if (
-            pickup_datetime - LOCATION_POLL_LEAD_TIME
-            <= now
-            < dropoff_datetime
-        ):
+        window = _polling_window(trip, now, timezone, day_offset)
+        if window is not None and window[0] <= now < window[1]:
             return True
     return False
 
@@ -876,24 +843,60 @@ def _next_polling_start_time(
     if timezone is None:
         return None
     now = now.astimezone(timezone)
-    start_value = _first_route_stop_time(trip) or _nested_field(
-        trip, ("pickup", "time")
-    )
-    start = _parse_schedule_value(start_value, timezone, now)
-    if start is None:
+    starts = [
+        window[0]
+        for day_offset in (0, 1)
+        if (window := _polling_window(trip, now, timezone, day_offset))
+        and window[0] > now
+    ]
+    return min(starts, default=None)
+
+
+def _polling_window(
+    trip: Mapping[str, Any], now: datetime, timezone: tzinfo, day_offset: int
+) -> tuple[datetime, datetime] | None:
+    """Return one day's polling window for a trip, as (start, end).
+
+    The window is built from the student's own pickup and drop-off, and
+    opens LOCATION_POLL_LEAD_TIME before the trip starts. The route's first
+    stop may start it earlier, so the bus is tracked as it approaches, but
+    never later than the student's pickup and never more than
+    MAX_ROUTE_START_BEFORE_PICKUP before it. That keeps a route stop list in
+    an unexpected order (its "first" stop timed after the drop-off) from
+    turning the trip into one that never ends.
+    """
+    day = now.date() + timedelta(days=day_offset)
+
+    def resolve(value: Any) -> datetime | None:
+        parsed = _parse_schedule_value(value, timezone, now)
+        if parsed is None or isinstance(parsed, datetime):
+            return parsed
+        return _combine_schedule_time(day, parsed, timezone)
+
+    pickup = resolve(_nested_field(trip, ("pickup", "time")))
+    dropoff = resolve(_nested_field(trip, ("dropoff", "time")))
+    route_start = resolve(_first_route_stop_time(trip))
+    if dropoff is None:
         return None
 
-    if isinstance(start, datetime):
-        polling_start = start - LOCATION_POLL_LEAD_TIME
-        return polling_start if polling_start > now else None
+    # A trip whose drop-off is before its pickup runs past midnight.
+    if pickup is not None and dropoff <= pickup:
+        dropoff += timedelta(days=1)
 
-    polling_start = (
-        _combine_schedule_time(now.date(), start, timezone)
-        - LOCATION_POLL_LEAD_TIME
-    )
-    if polling_start <= now:
-        polling_start += timedelta(days=1)
-    return polling_start
+    latest_start = pickup if pickup is not None else dropoff
+    start = pickup
+    if route_start is not None:
+        # Compare the route start with the trip's own day.
+        route_start = _combine_schedule_time(
+            latest_start.date(), route_start, timezone
+        )
+        if route_start > latest_start:
+            route_start -= timedelta(days=1)
+        if latest_start - route_start <= MAX_ROUTE_START_BEFORE_PICKUP:
+            start = route_start
+    if start is None:
+        return None
+    return start - LOCATION_POLL_LEAD_TIME, dropoff
 
 
 def _parse_schedule_value(
