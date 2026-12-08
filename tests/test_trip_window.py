@@ -35,10 +35,10 @@ def trip(
     return record
 
 
-# An afternoon trip whose route stop list puts a stop timed after the
-# student's drop-off first, as seen on a real route.
+# A real afternoon trip: the route's first stop (lowest stopSeqNumber) is
+# timed at 17:01:30, three minutes after the student's 16:58:30 drop-off.
 AFTER_DROPOFF_ROUTE = trip(
-    "16:25:00", "16:58:30", [(1, "17:10:00"), (2, "16:25:00"), (3, "16:58:30")]
+    "16:25:00", "16:58:30", [(1, "17:01:30"), (2, "16:25:00"), (3, "16:58:30")]
 )
 
 
@@ -49,6 +49,7 @@ AFTER_DROPOFF_ROUTE = trip(
         (at("12:00"), False),
         (at("15:54"), False),
         (at("15:55"), True),
+        (at("16:31"), True),
         (at("16:58"), True),
         (at("17:00"), False),
         (at("17:30"), False),
