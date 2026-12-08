@@ -123,6 +123,15 @@ class EdulogVehicleTracker(CoordinatorEntity[EdulogCoordinator], TrackerEntity):
         )
 
     @property
+    def force_update(self) -> bool:
+        """Only record a new state when something changed.
+
+        TrackerEntity forces an update on every refresh for entities that
+        don't poll, which writes an identical history row every 5 seconds.
+        """
+        return False
+
+    @property
     def _vehicle(self) -> dict[str, Any]:
         return self.coordinator.data.get(self.tracker_id, {})
 

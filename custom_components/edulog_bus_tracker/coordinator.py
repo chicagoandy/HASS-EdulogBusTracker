@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, tzinfo
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -23,6 +23,7 @@ from .api import EdulogApi, EdulogApiError, EdulogAuthError
 from .const import (
     API_ERROR_BACKOFF_INITIAL,
     API_ERROR_BACKOFF_MAX,
+    ARRIVAL_RADIUS_METERS,
     CONF_DISPLAY_FENCE_RADIUS,
     CONF_FENCE_CENTERS,
     CONF_POLLING_FENCE_RADIUS,
@@ -42,6 +43,7 @@ from .const import (
     MAX_ROUTE_START_BEFORE_PICKUP,
     METERS_PER_MILE,
     OUTSIDE_POLLING_FENCE_INTERVAL,
+    POST_DROPOFF_GRACE,
     SCAN_INTERVAL,
     STUDENT_LIST_REFRESH_INTERVAL,
     TRIP_SCHEDULE_REFRESH_INTERVAL,
@@ -80,6 +82,8 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._vehicle_retry_after: dict[tuple[str, str], datetime] = {}
         self._last_trip_polling_status: dict[str, bool] = {}
         self._unknown_trip_timezones: set[str] = set()
+        # When each trip's bus was last seen at its drop-off stop.
+        self._trip_arrivals: dict[str, datetime] = {}
         self._initial_location_refresh_complete = False
         self._api_refresh_failures = 0
 
@@ -267,6 +271,10 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         trip_lookups = self._trip_lookups or []
         student_ids = [request["studentId"] for request in trip_requests]
         trackers: dict[str, dict[str, Any]] = {}
+        # (trip key, vehicle, drop-off stop, pickup time) of each active trip.
+        arrival_checks: list[
+            tuple[str, tuple[str, str], tuple[float, float], datetime]
+        ] = []
         requests_by_vehicle: dict[tuple[str, str], list[str]] = {}
         matched_students: set[str] = set()
         students_with_vehicles: set[str] = set()
@@ -363,16 +371,36 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 route_start_time = _first_route_stop_time(trip)
                 pickup_time = _nested_field(trip, ("pickup", "time"))
                 dropoff_time = _nested_field(trip, ("dropoff", "time"))
-                polling_active = bool(vehicle_id) and _trip_is_active(
-                    trip, now, trip_timezone
+                trip_key = f"{student_id}_{tenant_id}_{trip_id}"
+                window = _active_window(
+                    trip, now, trip_timezone, POST_DROPOFF_GRACE
                 )
+                running_late = False
+                if window is not None and now >= window.end:
+                    # Past the scheduled drop-off: keep tracking a late bus
+                    # until it reaches the stop, or the grace period ends.
+                    arrived = self._trip_arrivals.get(trip_key)
+                    if arrived is not None and arrived >= window.pickup:
+                        window = None
+                    else:
+                        running_late = True
+                polling_active = window is not None
                 active_trip_count += polling_active
                 next_poll_start = (
                     _next_polling_start_time(trip, now, trip_timezone)
-                    if vehicle_id and not polling_active
+                    if not polling_active
                     else None
                 )
-                trip_key = f"{student_id}_{tenant_id}_{trip_id}"
+                dropoff_coordinates = _stop_coordinates(trip, FENCE_CENTER_DROPOFF)
+                if window is not None and dropoff_coordinates is not None:
+                    arrival_checks.append(
+                        (
+                            trip_key,
+                            (vehicle_id, tenant_id),
+                            dropoff_coordinates,
+                            window.pickup,
+                        )
+                    )
                 fence_center = self.fence_center(
                     trip_key, _string(_field(trip, "type"))
                 )
@@ -434,8 +462,8 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     _LOGGER.debug(
                         "Trip polling evaluation for student request %d, trip %d: "
                         "vehicle_assigned=%s, first_route_stop=%r, pickup=%r, "
-                        "dropoff=%r, active=%s, fence_center=%s, "
-                        "fence_center_located=%s",
+                        "dropoff=%r, active=%s, running_late=%s, "
+                        "fence_center=%s, fence_center_located=%s",
                         index + 1,
                         trip_index + 1,
                         bool(vehicle_id),
@@ -443,6 +471,7 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                         pickup_time,
                         dropoff_time,
                         polling_active,
+                        running_late,
                         fence_center,
                         fence_coordinates is not None,
                     )
@@ -626,6 +655,15 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # Keep the last known position; the telemetry health sensor
                 # reports that it is stale until a request succeeds again.
                 self._vehicle_telemetry_health[vehicle] = "stale"
+        # Note trips whose bus has reached the drop-off stop since the pickup
+        # time, so a late trip stops polling once the bus gets there.
+        for trip_key, vehicle, dropoff_stop, pickup_time in arrival_checks:
+            if now >= pickup_time and _within_fence(
+                self._vehicle_locations.get(vehicle),
+                [dropoff_stop],
+                ARRIVAL_RADIUS_METERS,
+            ):
+                self._trip_arrivals[trip_key] = now
         if vehicles_to_refresh:
             locations_received = sum(
                 location is not None and error is None
@@ -819,20 +857,51 @@ def _first_route_stop_time(trip: Mapping[str, Any]) -> Any:
     return _field(first_stop, "time")
 
 
+class TripWindow(NamedTuple):
+    """One occurrence of a trip's polling window."""
+
+    start: datetime
+    """When polling starts: the lead time before the trip starts."""
+    pickup: datetime
+    """The student's scheduled pickup, or the trip start without one."""
+    end: datetime
+    """The student's scheduled drop-off."""
+
+
 def _trip_is_active(
-    trip: Mapping[str, Any], now: datetime, timezone: tzinfo | None = None
+    trip: Mapping[str, Any],
+    now: datetime,
+    timezone: tzinfo | None = None,
+    grace: timedelta = timedelta(0),
 ) -> bool:
-    """Check whether now is inside the trip's polling window."""
+    """Check whether now is inside the trip's polling window.
+
+    grace extends the window past the scheduled drop-off.
+    """
+    return _active_window(trip, now, timezone, grace) is not None
+
+
+def _active_window(
+    trip: Mapping[str, Any],
+    now: datetime,
+    timezone: tzinfo | None = None,
+    grace: timedelta = timedelta(0),
+) -> TripWindow | None:
+    """Return the polling window now falls in, if any.
+
+    The window counts as open from its start until grace after its
+    scheduled drop-off.
+    """
     timezone = timezone or now.tzinfo
     if timezone is None:
-        return False
+        return None
     now = now.astimezone(timezone)
     # A window that began yesterday can still be open (an overnight trip).
     for day_offset in (-1, 0):
         window = _polling_window(trip, now, timezone, day_offset)
-        if window is not None and window[0] <= now < window[1]:
-            return True
-    return False
+        if window is not None and window.start <= now < window.end + grace:
+            return window
+    return None
 
 
 def _next_polling_start_time(
@@ -844,18 +913,18 @@ def _next_polling_start_time(
         return None
     now = now.astimezone(timezone)
     starts = [
-        window[0]
+        window.start
         for day_offset in (0, 1)
         if (window := _polling_window(trip, now, timezone, day_offset))
-        and window[0] > now
+        and window.start > now
     ]
     return min(starts, default=None)
 
 
 def _polling_window(
     trip: Mapping[str, Any], now: datetime, timezone: tzinfo, day_offset: int
-) -> tuple[datetime, datetime] | None:
-    """Return one day's polling window for a trip, as (start, end).
+) -> TripWindow | None:
+    """Return one day's polling window for a trip.
 
     The window is built from the student's own pickup and drop-off, and
     opens LOCATION_POLL_LEAD_TIME before the trip starts. The route's first
@@ -896,7 +965,11 @@ def _polling_window(
             start = route_start
     if start is None:
         return None
-    return start - LOCATION_POLL_LEAD_TIME, dropoff
+    return TripWindow(
+        start=start - LOCATION_POLL_LEAD_TIME,
+        pickup=pickup if pickup is not None else start,
+        end=dropoff,
+    )
 
 
 def _parse_schedule_value(
