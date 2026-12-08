@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 import json
 import logging
 from math import isfinite
@@ -325,6 +326,7 @@ class EdulogApi:
                     "position_status": event.get("positionStatus"),
                     "age_seconds": _number(event.get("ageSeconds")),
                     "last_fix_at": event.get("lastFixAt"),
+                    "fix_time": _fix_time(event),
                 }
         return None
 
@@ -335,6 +337,27 @@ async def _read_json(response: aiohttp.ClientResponse) -> Any:
         return await response.json(content_type=None)
     except ValueError as err:
         raise EdulogApiError("The Edulog API returned invalid JSON.") from err
+
+
+def _fix_time(event: Mapping[str, Any]) -> datetime | None:
+    """Return when a vehicle's GPS fix was taken, if the event says.
+
+    Uses lastFixAt, or else ageSeconds counted back from now.
+    """
+    last_fix_at = event.get("lastFixAt")
+    if isinstance(last_fix_at, str) and last_fix_at.strip():
+        try:
+            fix_time = datetime.fromisoformat(
+                last_fix_at.strip().replace("Z", "+00:00")
+            )
+        except ValueError:
+            pass
+        else:
+            return fix_time if fix_time.tzinfo else fix_time.replace(tzinfo=UTC)
+    age = _number(event.get("ageSeconds"))
+    if age is not None and age >= 0:
+        return datetime.now(UTC) - timedelta(seconds=age)
+    return None
 
 
 def _field_paths(value: Any, prefix: str = "", depth: int = 0) -> set[str]:

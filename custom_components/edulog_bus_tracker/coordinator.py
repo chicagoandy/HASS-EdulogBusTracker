@@ -45,6 +45,7 @@ from .const import (
     OUTSIDE_POLLING_FENCE_INTERVAL,
     POST_DROPOFF_GRACE,
     SCAN_INTERVAL,
+    STALE_FIX_MAX_AGE,
     STUDENT_LIST_REFRESH_INTERVAL,
     TRIP_SCHEDULE_REFRESH_INTERVAL,
 )
@@ -783,9 +784,21 @@ def _coordinate(value: Any) -> float | None:
 
 
 def _location_is_fresh(location: Mapping[str, Any] | None) -> bool:
-    """Return whether a vehicle fix is current; "stale" fixes are old."""
-    return location is not None and (
-        str(location.get("position_status") or "").strip().casefold() != "stale"
+    """Return whether a vehicle fix is recent enough to use.
+
+    Edulog marks a fix "stale" once the bus stops reporting, as a parked bus
+    does. A stale fix is still used until it is STALE_FIX_MAX_AGE old, so a
+    bus that has just arrived at a stop stays on the map. A stale fix of
+    unknown age is not used.
+    """
+    if location is None:
+        return False
+    if str(location.get("position_status") or "").strip().casefold() != "stale":
+        return True
+    fix_time = location.get("fix_time")
+    return (
+        isinstance(fix_time, datetime)
+        and dt_util.utcnow() - fix_time <= STALE_FIX_MAX_AGE
     )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
@@ -204,6 +205,8 @@ class EdulogVehicleTracker(CoordinatorEntity[EdulogCoordinator], TrackerEntity):
         if location:
             attributes["heading"] = location.get("heading")
             attributes["speed"] = location.get("speed")
+            if isinstance(fix_time := location.get("fix_time"), datetime):
+                attributes["last_fix"] = fix_time.isoformat()
         return attributes
 
 

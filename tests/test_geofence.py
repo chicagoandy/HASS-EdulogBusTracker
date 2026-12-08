@@ -198,7 +198,7 @@ async def test_stale_fix_is_hidden(
     aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
-    """A stale fix, even at the stop, is neither shown nor fast-polled."""
+    """A stale fix of unknown age, even at the stop, is not used."""
     await setup(
         hass,
         freezer,

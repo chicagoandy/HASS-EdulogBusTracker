@@ -66,6 +66,9 @@ keeps its history.
   seconds outside it.
 - **On the map:** the bus is shown only inside the map display radius.
   Outside it, the tracker shows **Away**.
+- **Parked buses:** Edulog marks a bus's position stale a few minutes after
+  it stops reporting, as it does once parked. The tracker keeps showing that
+  position for 15 minutes; its `last_fix` attribute says when it was taken.
 - **Schedules:** students are refreshed daily and trips hourly. Students in
   different school districts are supported.
 - **Errors:** failed requests back off for up to 5 minutes. The last known bus

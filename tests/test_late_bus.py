@@ -52,21 +52,25 @@ def afternoon_trip() -> dict[str, Any]:
     }
 
 
-def bus_at(aioclient_mock: AiohttpClientMocker, position: tuple[float, float]) -> None:
+def bus_at(
+    aioclient_mock: AiohttpClientMocker,
+    position: tuple[float, float],
+    *,
+    status: str = "live",
+    last_fix: str | None = None,
+) -> None:
     aioclient_mock.clear_requests()
     aioclient_mock.get(STUDENTS_URL, json=[student("s1", "tenant-a")])
     aioclient_mock.post(TRIPS_URL, json=[afternoon_trip()])
-    aioclient_mock.get(
-        VEHICLE_URL,
-        json=[
-            {
-                "latitude": position[0],
-                "longitude": position[1],
-                "positionStatus": "live",
-                "routeStatus": "secret-value",
-            }
-        ],
-    )
+    event: dict[str, Any] = {
+        "latitude": position[0],
+        "longitude": position[1],
+        "positionStatus": status,
+        "routeStatus": "secret-value",
+    }
+    if last_fix is not None:
+        event["lastFixAt"] = last_fix
+    aioclient_mock.get(VEHICLE_URL, json=[event])
 
 
 async def setup(
@@ -197,3 +201,49 @@ async def test_response_field_names_logged_without_values(
     assert "student trips response fields:" in caplog.text
     assert "[].trips[].dropoff.stopName" in caplog.text
     assert "secret-value" not in caplog.text
+
+
+async def test_parked_bus_stays_on_map_and_ends_trip(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A bus parked at the stop, reported stale, is shown and ends the trip.
+
+    Edulog marks the last fix stale a few minutes after a bus stops
+    reporting, which is what a bus does once it parks.
+    """
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
+    # Parked at the stop since 14:50 (19:50 UTC); Edulog now says stale.
+    bus_at(aioclient_mock, HOME, status="stale", last_fix="2026-12-08T19:50:00.000Z")
+
+    await refresh_at(hass, freezer, config_entry, "14:56:00")
+    state = hass.states.get(TRACKER)
+    assert state.attributes["latitude"] == HOME[0]
+    assert state.attributes["position_status"] == "stale"
+    assert state.attributes["last_fix"] == "2026-12-08T19:50:00+00:00"
+
+    await refresh_at(hass, freezer, config_entry, "14:56:30")
+    assert hass.states.get(ACTIVE).state == "off"
+    # Still shown after the trip ends, until the fix is 15 minutes old.
+    await refresh_at(hass, freezer, config_entry, "15:04:00")
+    assert hass.states.get(TRACKER).attributes["latitude"] == HOME[0]
+    await refresh_at(hass, freezer, config_entry, "15:05:30")
+    assert "latitude" not in hass.states.get(TRACKER).attributes
+
+
+async def test_old_stale_fix_is_hidden(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A stale fix over 15 minutes old is hidden and isn't an arrival."""
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
+    bus_at(aioclient_mock, HOME, status="stale", last_fix="2026-12-08T19:30:00.000Z")
+
+    await refresh_at(hass, freezer, config_entry, "14:50:00")
+    assert "latitude" not in hass.states.get(TRACKER).attributes
+    await refresh_at(hass, freezer, config_entry, "14:50:30")
+    assert hass.states.get(ACTIVE).state == "on"
