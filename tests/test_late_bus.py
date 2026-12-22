@@ -278,3 +278,73 @@ async def test_telemetry_health_follows_position_status(
     bus_at(aioclient_mock, SCHOOL)
     await refresh_at(hass, freezer, config_entry, "14:36:00")
     assert hass.states.get(HEALTH).state == "healthy"
+
+
+async def test_trip_is_active_only_while_the_bus_reports(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Trip time alone is not a trip; short stale gaps don't end one."""
+
+    async def state_at(clock: str, status: str) -> str:
+        bus_at(aioclient_mock, SCHOOL, status=status)
+        await refresh_at(hass, freezer, config_entry, clock)
+        # The bus is looked for all through trip time, reporting or not.
+        polling = hass.states.get("binary_sensor.kid_s1_location_polling")
+        assert polling.state == "on"
+        return hass.states.get(ACTIVE).state
+
+    await setup(hass, freezer, aioclient_mock, config_entry, "12:00:00", SCHOOL)
+    assert hass.states.get(ACTIVE).state == "off"
+
+    assert await state_at("14:12:00", "offline") == "off"
+    assert await state_at("14:15:00", "stale") == "off"
+    assert await state_at("14:20:00", "live") == "on"
+    assert await state_at("14:25:00", "stale") == "on"
+    assert await state_at("14:35:00", "live") == "on"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(STUDENTS_URL, json=[student("s1", "tenant-a")])
+    aioclient_mock.post(TRIPS_URL, json=[afternoon_trip()])
+    aioclient_mock.get(VEHICLE_URL, status=500)
+    await refresh_at(hass, freezer, config_entry, "14:36:00")
+    assert hass.states.get(ACTIVE).state == "on"
+    assert await state_at("14:40:00", "offline") == "off"
+
+
+async def test_no_vehicle_data_is_not_an_active_trip(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Edulog returns no position at all for a bus that is not running."""
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
+    assert hass.states.get(ACTIVE).state == "on"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(STUDENTS_URL, json=[student("s1", "tenant-a")])
+    aioclient_mock.post(TRIPS_URL, json=[afternoon_trip()])
+    aioclient_mock.get(VEHICLE_URL, json=[])
+    await refresh_at(hass, freezer, config_entry, "14:31:00")
+    assert hass.states.get(HEALTH).state == "no_data"
+    assert hass.states.get(ACTIVE).state == "off"
+
+
+async def test_each_trip_waits_for_its_own_live_report(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A bus that ran yesterday does not make today's trip active."""
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
+    assert hass.states.get(ACTIVE).state == "on"
+    await refresh_at(hass, freezer, config_entry, "16:00:00")
+    assert hass.states.get(ACTIVE).state == "off"
+
+    bus_at(aioclient_mock, SCHOOL, status="stale")
+    freezer.move_to("2026-12-09 14:30:00-05:00")
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(ACTIVE).state == "off"

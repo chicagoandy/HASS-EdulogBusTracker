@@ -50,7 +50,7 @@ On each student's device:
 | **Fast polling radius** | Slider: how close the bus must be to poll every 5 s |
 | **Map display radius** | Slider: how close the bus must be to show on the map |
 | **\<trip\> fence center** | Center that trip's fences on the pickup or drop-off stop |
-| **Any trip active** | On while any of the student's trips is in progress |
+| **Any trip active** | On while it's trip time and the bus is reporting its position |
 | Diagnostic sensors | Polling state, interval, next poll and telemetry health per bus |
 
 Buses keep their **Vehicle N** number, and renaming an entity or changing its
@@ -62,6 +62,9 @@ keeps its history.
 - **When:** a bus is tracked from 30 minutes before its route starts until the
   scheduled drop-off. A late bus stays tracked for up to 30 more minutes, until
   it reaches the drop-off stop.
+- **Trip active:** turns on when the bus first reports a live position during
+  that time, so it stays off on days without school. Short gaps in reporting
+  don't turn it off; the bus going offline does.
 - **How often:** every 5 seconds inside the fast polling radius, every 30
   seconds outside it.
 - **On the map:** the bus is shown only inside the map display radius.
