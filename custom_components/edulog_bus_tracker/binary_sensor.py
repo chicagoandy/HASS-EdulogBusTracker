@@ -69,7 +69,7 @@ async def async_setup_entry(
 class EdulogStudentActiveTripsSensor(
     CoordinatorEntity[EdulogCoordinator], BinarySensorEntity
 ):
-    """Indicate whether a student has any trip currently being polled."""
+    """Indicate whether a bus is running any of a student's trips."""
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -107,10 +107,10 @@ class EdulogStudentActiveTripsSensor(
 
     @property
     def is_on(self) -> bool:
-        """Return whether any of the student's trips is in its polling window."""
+        """Return whether it is trip time and the trip's bus is reporting."""
         return any(
             trip["student_id"] == self.student_id
-            and trip.get("polling_active", False)
+            and trip.get("trip_active", False)
             for trip in self.coordinator.data.values()
         )
 

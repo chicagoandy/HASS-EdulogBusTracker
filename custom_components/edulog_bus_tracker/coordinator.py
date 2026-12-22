@@ -78,6 +78,8 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             tuple[str, str], dict[str, Any] | None
         ] = {}
         self._vehicle_telemetry_health: dict[tuple[str, str], str] = {}
+        # Vehicles that have reported live during their current trip window.
+        self._vehicles_reporting: set[tuple[str, str]] = set()
         self._last_vehicle_refresh: dict[tuple[str, str], datetime] = {}
         self._vehicle_poll_failures: dict[tuple[str, str], int] = {}
         self._vehicle_retry_after: dict[tuple[str, str], datetime] = {}
@@ -654,6 +656,17 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # Keep the last known position; the telemetry health sensor
                 # reports that it is stale until a request succeeds again.
                 self._vehicle_telemetry_health[vehicle] = "stale"
+            # A trip needs a bus: it starts with a live position and ends when
+            # the bus goes offline. Running buses often go stale for a few
+            # minutes, so a stale position or failed request changes nothing.
+            if error is None:
+                health = self._vehicle_telemetry_health[vehicle]
+                if health == "healthy":
+                    self._vehicles_reporting.add(vehicle)
+                elif health != "stale":
+                    self._vehicles_reporting.discard(vehicle)
+        # Outside its trip window a bus is not polled; start the next one afresh.
+        self._vehicles_reporting.intersection_update(vehicle_intervals)
         # Note trips whose bus has reached the drop-off stop since the pickup
         # time, so a late trip stops polling once the bus gets there.
         for trip_key, vehicle, dropoff_stop, pickup_time in arrival_checks:
@@ -695,6 +708,9 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             for tracker_id in tracker_ids:
                 tracker = trackers[tracker_id]
                 tracker["location"] = location
+                tracker["trip_active"] = (
+                    tracker["polling_active"] and vehicle in self._vehicles_reporting
+                )
                 tracker["polling_interval"] = (
                     interval.total_seconds() if interval is not None else None
                 )
