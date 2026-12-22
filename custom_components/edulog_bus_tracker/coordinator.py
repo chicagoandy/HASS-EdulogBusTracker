@@ -646,9 +646,7 @@ class EdulogCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         ):
             if error is None:
                 self._vehicle_locations[vehicle] = location
-                self._vehicle_telemetry_health[vehicle] = (
-                    "healthy" if location is not None else "no_data"
-                )
+                self._vehicle_telemetry_health[vehicle] = _telemetry_health(location)
                 self._last_vehicle_refresh[vehicle] = dt_util.now()
                 self._vehicle_poll_failures.pop(vehicle, None)
                 self._vehicle_retry_after.pop(vehicle, None)
@@ -781,6 +779,18 @@ def _coordinate(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _telemetry_health(location: Mapping[str, Any] | None) -> str:
+    """Return the telemetry health for a successful location request.
+
+    Edulog keeps returning a bus's last position after the bus stops
+    reporting, so a position alone does not mean the telemetry is healthy.
+    """
+    if location is None:
+        return "no_data"
+    status = str(location.get("position_status") or "").strip().casefold()
+    return status if status in ("offline", "stale") else "healthy"
 
 
 def _location_is_fresh(location: Mapping[str, Any] | None) -> bool:

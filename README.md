@@ -73,6 +73,9 @@ keeps its history.
   different school districts are supported.
 - **Errors:** failed requests back off for up to 5 minutes. The last known bus
   position is kept, and **Telemetry health** shows `stale`.
+- **Telemetry health:** `healthy` means the bus is reporting its position now.
+  When Edulog marks the position stale or the bus offline, the sensor shows
+  `stale` or `offline`.
 
 ## Geofences
 

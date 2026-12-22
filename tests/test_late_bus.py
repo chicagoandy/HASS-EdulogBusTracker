@@ -18,6 +18,7 @@ from .conftest import STUDENTS_URL, TRIPS_URL, VEHICLE_URL, student
 
 TRACKER = "device_tracker.edulog_user_1_s1_vehicle_1"
 ACTIVE = "binary_sensor.kid_s1_any_trip_active"
+HEALTH = "sensor.kid_s1_telemetry_health"
 
 SCHOOL = (41.80, -87.60)
 HOME = (41.90, -87.65)
@@ -247,3 +248,33 @@ async def test_old_stale_fix_is_hidden(
     assert "latitude" not in hass.states.get(TRACKER).attributes
     await refresh_at(hass, freezer, config_entry, "14:50:30")
     assert hass.states.get(ACTIVE).state == "on"
+
+
+@pytest.mark.parametrize(
+    ("status", "health"),
+    [
+        ("live", "healthy"),
+        ("stale", "stale"),
+        ("offline", "offline"),
+        ("OFFLINE", "offline"),
+    ],
+)
+async def test_telemetry_health_follows_position_status(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+    status: str,
+    health: str,
+) -> None:
+    """A last-known position from a silent bus is not healthy telemetry."""
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
+    assert hass.states.get(HEALTH).state == "healthy"
+
+    bus_at(aioclient_mock, SCHOOL, status=status)
+    await refresh_at(hass, freezer, config_entry, "14:35:00")
+    assert hass.states.get(HEALTH).state == health
+
+    bus_at(aioclient_mock, SCHOOL)
+    await refresh_at(hass, freezer, config_entry, "14:36:00")
+    assert hass.states.get(HEALTH).state == "healthy"
