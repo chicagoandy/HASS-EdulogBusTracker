@@ -199,11 +199,11 @@ class EdulogVehicleNextPollSensor(EdulogVehicleDiagnosticSensor):
 
 
 class EdulogVehicleTelemetryHealthSensor(EdulogVehicleDiagnosticSensor):
-    """Report whether the latest vehicle telemetry request succeeded."""
+    """Report whether a vehicle is sending current telemetry."""
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_icon = "mdi:heart-pulse"
-    _attr_options = ["unknown", "healthy", "no_data", "stale"]
+    _attr_options = ["unknown", "healthy", "no_data", "stale", "offline"]
 
     def __init__(
         self,
@@ -225,7 +225,7 @@ class EdulogVehicleTelemetryHealthSensor(EdulogVehicleDiagnosticSensor):
 
     @property
     def native_value(self) -> str:
-        """Return the health of the latest vehicle telemetry request."""
+        """Return the vehicle's telemetry health as of its latest poll."""
         return next(
             (
                 trip.get("telemetry_health", "unknown")
