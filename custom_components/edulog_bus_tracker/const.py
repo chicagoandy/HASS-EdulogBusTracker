@@ -17,8 +17,8 @@ POST_DROPOFF_GRACE = timedelta(minutes=30)
 # counts as the bus having reached it.
 ARRIVAL_RADIUS_METERS = 250
 # Edulog marks a fix "stale" a few minutes after a bus stops reporting,
-# which is what a parked bus does. A stale fix younger than this is still
-# shown and counts for the fences; an older one is hidden.
+# which is what a parked bus does, and "offline" later. Such a fix younger
+# than this is still shown and counts for the fences; an older one is hidden.
 STALE_FIX_MAX_AGE = timedelta(minutes=15)
 LOCATION_POLL_BACKOFF_INITIAL = timedelta(seconds=10)
 LOCATION_POLL_BACKOFF_MAX = timedelta(minutes=5)

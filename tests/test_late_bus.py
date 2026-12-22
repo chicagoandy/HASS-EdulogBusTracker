@@ -234,20 +234,46 @@ async def test_parked_bus_stays_on_map_and_ends_trip(
     assert "latitude" not in hass.states.get(TRACKER).attributes
 
 
-async def test_old_stale_fix_is_hidden(
+async def test_position_does_not_return_when_the_bus_goes_offline(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
-    """A stale fix over 15 minutes old is hidden and isn't an arrival."""
+    """Going from stale to offline keeps the same 15-minute limit."""
+    last_fix = "2026-12-08T19:20:00.000Z"  # 14:20 local
+    await setup(hass, freezer, aioclient_mock, config_entry, "14:20:00", HOME)
+
+    bus_at(aioclient_mock, HOME, status="offline", last_fix=last_fix)
+    await refresh_at(hass, freezer, config_entry, "14:30:00")
+    assert hass.states.get(TRACKER).attributes["latitude"] == HOME[0]
+
+    bus_at(aioclient_mock, HOME, status="stale", last_fix=last_fix)
+    await refresh_at(hass, freezer, config_entry, "14:35:30")
+    assert "latitude" not in hass.states.get(TRACKER).attributes
+
+    bus_at(aioclient_mock, HOME, status="offline", last_fix=last_fix)
+    await refresh_at(hass, freezer, config_entry, "14:36:30")
+    assert "latitude" not in hass.states.get(TRACKER).attributes
+
+
+@pytest.mark.parametrize("status", ["stale", "offline"])
+async def test_old_fix_is_hidden(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+    status: str,
+) -> None:
+    """A fix over 15 minutes old from a silent bus is hidden, not an arrival."""
     await setup(hass, freezer, aioclient_mock, config_entry, "14:30:00", SCHOOL)
-    bus_at(aioclient_mock, HOME, status="stale", last_fix="2026-12-08T19:30:00.000Z")
+    bus_at(aioclient_mock, HOME, status=status, last_fix="2026-12-08T19:30:00.000Z")
 
     await refresh_at(hass, freezer, config_entry, "14:50:00")
     assert "latitude" not in hass.states.get(TRACKER).attributes
     await refresh_at(hass, freezer, config_entry, "14:50:30")
-    assert hass.states.get(ACTIVE).state == "on"
+    # Not an arrival: the bus is still being looked for.
+    assert hass.states.get("binary_sensor.kid_s1_location_polling").state == "on"
 
 
 @pytest.mark.parametrize(
